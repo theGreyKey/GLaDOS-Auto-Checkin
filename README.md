@@ -20,9 +20,17 @@ gld:sess=xxxxxx; gld:sess.sig=yyyyyy
 不限制 Cookie 字段名，也不要求固定的签名字段。官方更名后只需更新 `COOKIES` 中的键值对，无需修改程序。多账号用 `|||`、换行或 `&` 分隔，推荐 `|||`。
 
 
+## 本地浏览器签到
+
+```powershell
+python checkin.py --browser
+```
+
+此命令用系统默认浏览器打开 GLaDOS 签到页，可沿用该浏览器在 `glados.cloud` 的登录状态。在页面上点击签到，按提示完成 Cloudflare 验证并查看结果。
+
 ## 可选功能
 
-推送变量：`SENDKEY`、`SERVERCHAN_KEY`、`TG_BOT_TOKEN` + `TG_CHAT_ID`、`PUSHPLUS_TOKEN`、`DINGTALK_WEBHOOK`（可配 `DINGTALK_SECRET`）、`FEISHU_WEBHOOK`（可配 `FEISHU_SECRET`）、`WECOM_BOT_WEBHOOK`、`YUNHU_TOKEN` + `YUNHU_RECV_ID`（可配 `YUNHU_RECV_TYPE`）。
+本地版本已停用 PushPlus 推送。
 
 积分兑换：设置 `EXCHANGE_PLAN` 或 `GLADOS_EXCHANGE_PLAN` 为 `plan100` / `plan200` / `plan500`，分别消耗 100 / 200 / 500 积分兑换 10 / 30 / 100 天，默认关闭。
 

@@ -1,0 +1,4 @@
+cookies.txt
+.checkin.env
+__pycache__/
+*.pyc

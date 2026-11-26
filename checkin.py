@@ -2,6 +2,7 @@
 GLaDOS 自动签到脚本
 支持多账号、多种推送渠道、重试机制、日志脱敏
 """
+import argparse
 import os
 import re
 import sys
@@ -13,6 +14,7 @@ import hmac
 import base64
 import urllib.parse
 import logging
+import webbrowser
 from html import escape
 from pathlib import Path
 from typing import List, Dict, Any, Tuple, Optional, Callable
@@ -68,7 +70,7 @@ logger = logging.getLogger("GLaDOS")
 load_local_env()
 
 # ==================== 配置 ====================
-API_ORIGIN = "https://glados.rocks"
+API_ORIGIN = "https://glados.cloud"
 CHECKIN_URL = f"{API_ORIGIN}/api/user/checkin"
 STATUS_URL = f"{API_ORIGIN}/api/user/status"
 POINTS_URL = f"{API_ORIGIN}/api/user/points"
@@ -84,7 +86,7 @@ HEADERS_BASE = {
     # 注意：使用 requests 的 json= 参数时会自动设置 Content-Type: application/json，
     # 此处无需（也不应）手动设置 content-type，否则与 requests 默认行为重复。
 }
-PAYLOAD = {"token": "glados.rocks"}
+PAYLOAD = {"token": urllib.parse.urlsplit(API_ORIGIN).hostname}
 TIMEOUT = (5, 15)  # (连接超时, 读取超时)
 MAX_RETRY = 3
 RETRY_MIN_WAIT = 2.0
@@ -100,6 +102,7 @@ COOKIE_MASK_LENGTH = 10
 COOKIE_MIN_LENGTH = 24
 # 重复签到判定关键词（L5：提升为模块级常量，便于维护/国际化）
 REPEAT_KEYWORDS = ("repeat", "already", "重复", "已签到", "签到过", "请勿")
+AUTH_FAIL_KEYWORDS = ("没有权限", "权限不足", "未登录", "登录已失效", "unauthorized", "forbidden", "invalid token")
 # 积分兑换计划（#9 功能请求）：消耗 points 积分兑换 days 天会员。
 # 仅当用户显式配置 EXCHANGE_PLAN 时才执行，默认不兑换，避免静默消耗积分。
 EXCHANGE_PLANS = {
@@ -209,6 +212,16 @@ def parse_earned_points(message: str) -> int:
     # 兼容旧版中文文案 "获得 N 点"
     m = re.search(r"获得\s*(\d+)\s*点", message)
     return int(m.group(1)) if m else 0
+
+
+def normalize_cookie(cookie: str) -> str:
+    """清理复制 Cookie 时带入的空白、外层引号与请求头名。"""
+    cookie = cookie.strip()
+    while len(cookie) >= 2 and cookie[0] == cookie[-1] and cookie[0] in ('"', "'"):
+        cookie = cookie[1:-1].strip()
+    if cookie[:7].lower() == "cookie:":
+        cookie = cookie[7:].strip()
+    return cookie
 
 
 def validate_cookie(cookie: str) -> Tuple[bool, str]:
@@ -370,25 +383,25 @@ def _push_request(
         return False
 
 
-def push_pushplus(token: str, title: str, content: str) -> bool:
-    """PushPlus 推送"""
-    if not token:
-        return False
-    return _push_request(
-        "PushPlus",
-        "https://www.pushplus.plus/send",
-        json_payload={"token": token, "title": title, "content": render_push_html(title, content), "template": "html"},
-        success_check=lambda resp, r: r.ok and resp.get("code") == 200,
-        fail_msg_keys=("msg",),
-    )
+# def push_pushplus(token: str, title: str, content: str) -> bool:
+#     """PushPlus 推送"""
+#     if not token:
+#         return False
+#     return _push_request(
+#         "PushPlus",
+#         "https://www.pushplus.plus/send",
+#         json_payload={"token": token, "title": title, "content": render_push_html(title, content), "template": "html"},
+#         success_check=lambda resp, r: r.ok and resp.get("code") == 200,
+#         fail_msg_keys=("msg",),
+#     )
 
 
 
 # ==================== 推送渠道配置（L3：数据驱动，便于扩展/维护） ====================
 # 每个条目: (渠道名, 触发所需的 env 变量列表, 推送调用闭包)
 PUSH_CHANNELS: List[Tuple[str, List[str], Callable[[str, str], bool]]] = [
-    ("PushPlus", ["PUSHPLUS_TOKEN"],
-     lambda t, c: push_pushplus(os.getenv("PUSHPLUS_TOKEN", ""), t, c)),
+    # ("PushPlus", ["PUSHPLUS_TOKEN"],
+    #  lambda t, c: push_pushplus(os.getenv("PUSHPLUS_TOKEN", ""), t, c)),
 ]
 
 
@@ -508,6 +521,8 @@ def checkin_account(
             status = f"✅ 成功 (+{earned}积分)"
         elif result == "repeat":
             status = "🔄 已签到"
+        elif any(keyword in (message or "").lower() for keyword in AUTH_FAIL_KEYWORDS):
+            status = f"❌ 鉴权失败({message}) → 请重新获取 Cookie"
         else:
             status = f"❌ 失败({message})"
 
@@ -589,7 +604,7 @@ def checkin_account(
 def main() -> int:
     # H2：支持 ||| 或换行(\n)或 & 分隔多账号 Cookie；推荐使用 ||| 避免与 Cookie 值冲突
     raw = os.getenv("COOKIES", "")
-    cookies = [c.strip() for c in re.split(r"\|\|\||[&\n]", raw) if c.strip()]
+    cookies = [cookie for cookie in map(normalize_cookie, re.split(r"\|\|\||[&\n]", raw)) if cookie]
 
     # #9：积分兑换计划（可选，默认关闭；仅显式配置且值合法时启用，避免静默消耗积分）
     raw_plan = (os.getenv("EXCHANGE_PLAN") or os.getenv("GLADOS_EXCHANGE_PLAN") or "").strip()
@@ -682,4 +697,14 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    parser = argparse.ArgumentParser(description="GLaDOS 签到")
+    parser.add_argument("--browser", action="store_true", help="用默认浏览器打开官网签到页")
+    args = parser.parse_args()
+    if not args.browser:
+        sys.exit(main())
+
+    checkin_page = HEADERS_BASE["referer"]
+    if not webbrowser.open_new_tab(checkin_page):
+        logger.error("无法打开默认浏览器，请手动访问 %s", checkin_page)
+        sys.exit(1)
+    logger.info("请在浏览器中点击签到，按页面提示完成验证并查看结果。")
